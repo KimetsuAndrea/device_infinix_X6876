@@ -1,3 +1,4 @@
+# .github/workflows/build-orangefox.yml
 name: Build OrangeFox (X6876)
 
 on:
@@ -20,19 +21,22 @@ env:
 
 jobs:
   build:
-    runs-on: ubuntu-26.04
+    # Android 14-based OrangeFox is built and tested on Ubuntu 22.04. Newer images
+    # dropped packages the build needs (for example libncurses5).
+    runs-on: ubuntu-22.04
     timeout-minutes: 350
 
     steps:
       - name: Free disk space
-        uses: endersonmenezes/free-disk-space@v2
+        uses: jlumbroso/free-disk-space@main
         with:
-          remove_android: true
-          remove_dotnet: true
-          remove_haskell: true
-          remove_tool_cache: true
-          remove_docker_images: true
-          remove_swap: true
+          preinstalled-runtimes: true
+          android: true
+          dotnet: true
+          haskell: true
+          docker-images: true
+          large-packages: false
+          swap-storage: true
 
       - name: Add swap
         run: |
@@ -52,12 +56,14 @@ jobs:
       - name: Install build dependencies
         run: |
           sudo apt-get update
+          # Required packages
           sudo apt-get install -y git gnupg flex bison build-essential zip curl zlib1g-dev \
-            libc6-dev-i386 libncurses5 x11proto-core-dev libx11-dev lib32z1-dev \
+            libc6-dev-i386 x11proto-core-dev libx11-dev lib32z1-dev libncurses-dev \
             libgl1-mesa-dev libxml2-utils xsltproc unzip fontconfig python3 python-is-python3 \
             bc ccache rsync libssl-dev lz4 xz-utils cpio
-          for p in lib32ncurses-dev lib32ncurses5-dev gcc-multilib g++-multilib; do
-            sudo apt-get install -y "$p" || true
+          # Optional packages: names differ between Ubuntu releases, so never fail on these
+          for p in libncurses5 lib32ncurses-dev lib32ncurses5-dev gcc-multilib g++-multilib; do
+            sudo apt-get install -y "$p" || echo "skipping $p"
           done
 
       - name: Install repo tool and git identity
@@ -108,7 +114,7 @@ jobs:
           cp "$OUT"/OrangeFox*.zip "$HOME/artifacts/" 2>/dev/null || true
           if [ -f "$OUT/vendor_boot.img" ]; then
             cp "$OUT/vendor_boot.img" "$HOME/artifacts/"
-            git clone --depth 1 https://android.googlesource.com/platform/tools/mkbootimg "$HOME/mkbootimg"
+            git clone --depth 1 https://android.googlesource.com/platform/system/tools/mkbootimg "$HOME/mkbootimg"
             python3 "$HOME/mkbootimg/unpack_bootimg.py" --boot_img "$OUT/vendor_boot.img" \
               --out "$HOME/artifacts/unpacked" --format=mkbootimg | tee "$HOME/artifacts/unpack-args.txt"
           fi
