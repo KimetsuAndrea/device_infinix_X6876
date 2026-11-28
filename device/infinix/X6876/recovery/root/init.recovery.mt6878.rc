@@ -1,0 +1,6 @@
+# Touch drivers (Goodix, mtk-tpd). Copied from /vendor_dlkm/lib/modules on the stock system.
+# Do NOT ship lib/modules/modules.load.recovery or modules.dep here: they would override the stock ones in vendor_ramdisk00.
+on init
+    insmod /lib/modules/touch/tui-common.ko
+    insmod /lib/modules/touch/gt9895.ko
+    insmod /lib/modules/touch/gt9896s.ko
