@@ -1,0 +1,119 @@
+name: Build OrangeFox (X6876)
+
+on:
+  workflow_dispatch:
+    inputs:
+      fox_branch:
+        description: "OrangeFox branch passed to orangefox_sync.sh"
+        default: "14.1"
+      variant:
+        description: "lunch variant"
+        type: choice
+        default: eng
+        options: [eng, userdebug]
+
+env:
+  DEVICE: X6876
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 350
+
+    steps:
+      - name: Free disk space
+        uses: jlumbroso/free-disk-space@main
+        with:
+          tool-cache: true
+          android: true
+          dotnet: true
+          haskell: true
+          docker-images: true
+          large-packages: false
+          swap-storage: true
+
+      - name: Add swap
+        run: |
+          sudo fallocate -l 8G /swapfile
+          sudo chmod 600 /swapfile
+          sudo mkswap /swapfile
+          sudo swapon /swapfile
+          df -h /
+          free -h
+          nproc
+
+      - name: Checkout device tree
+        uses: actions/checkout@v4
+        with:
+          path: device_repo
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y git gnupg flex bison build-essential zip curl zlib1g-dev \
+            libc6-dev-i386 libncurses5 x11proto-core-dev libx11-dev lib32z1-dev \
+            libgl1-mesa-dev libxml2-utils xsltproc unzip fontconfig python3 python-is-python3 \
+            bc ccache rsync libssl-dev lz4 xz-utils cpio
+          for p in lib32ncurses-dev lib32ncurses5-dev gcc-multilib g++-multilib; do
+            sudo apt-get install -y "$p" || true
+          done
+
+      - name: Install repo tool and git identity
+        run: |
+          mkdir -p "$HOME/bin"
+          curl -fsSL https://storage.googleapis.com/git-repo-downloads/repo -o "$HOME/bin/repo"
+          chmod +x "$HOME/bin/repo"
+          echo "$HOME/bin" >> "$GITHUB_PATH"
+          git config --global user.name "github-actions"
+          git config --global user.email "actions@github.com"
+          git config --global color.ui false
+
+      - name: Sync OrangeFox sources
+        run: |
+          git clone --depth 1 https://gitlab.com/OrangeFox/sync.git "$HOME/fox_sync"
+          cd "$HOME/fox_sync"
+          ./orangefox_sync.sh --branch "${{ inputs.fox_branch }}" --path "$HOME/fox"
+          df -h /
+
+      - name: Add device tree
+        run: |
+          mkdir -p "$HOME/fox/device/infinix"
+          cp -r "$GITHUB_WORKSPACE/device_repo/device/infinix/${DEVICE}" "$HOME/fox/device/infinix/"
+          ls -R "$HOME/fox/device/infinix/${DEVICE}" | head -60
+          ls "$HOME/fox/vendor"
+
+      - name: Build vendor_boot
+        run: |
+          cd "$HOME/fox"
+          set +e
+          export ALLOW_MISSING_DEPENDENCIES=true
+          export LC_ALL=C
+          source build/envsetup.sh
+          lunch "twrp_${DEVICE}-${{ inputs.variant }}" > "$HOME/lunch.log" 2>&1
+          cat "$HOME/lunch.log"
+          mka adbd vendorbootimage -j"$(nproc)" 2>&1 | tee "$HOME/build.log"
+          ls -lh "out/target/product/${DEVICE}/" | tee -a "$HOME/build.log"
+          test -f "out/target/product/${DEVICE}/vendor_boot.img"
+
+      - name: Collect output
+        if: always()
+        run: |
+          OUT="$HOME/fox/out/target/product/${DEVICE}"
+          mkdir -p "$HOME/artifacts"
+          cp "$HOME/build.log" "$HOME/lunch.log" "$HOME/artifacts/" 2>/dev/null || true
+          cp "$OUT"/OrangeFox*.zip "$HOME/artifacts/" 2>/dev/null || true
+          if [ -f "$OUT/vendor_boot.img" ]; then
+            cp "$OUT/vendor_boot.img" "$HOME/artifacts/"
+            git clone --depth 1 https://android.googlesource.com/platform/system/tools/mkbootimg "$HOME/mkbootimg"
+            python3 "$HOME/mkbootimg/unpack_bootimg.py" --boot_img "$OUT/vendor_boot.img" \
+              --out "$HOME/artifacts/unpacked" --format=mkbootimg | tee "$HOME/artifacts/unpack-args.txt"
+          fi
+          ls -lR "$HOME/artifacts" | head -60
+
+      - name: Upload artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: orangefox-X6876-${{ github.run_number }}
+          path: /home/runner/artifacts
+          if-no-files-found: warn
