@@ -2,6 +2,7 @@ LOCAL_PATH := $(call my-dir)
 
 PRODUCT_USE_DYNAMIC_PARTITIONS := true
 PRODUCT_VIRTUAL_AB_OTA := true
+PRODUCT_FULL_TREBLE_OVERRIDE := true
 
 # Decryption services found on the stock vendor partition (/vendor/bin/hw):
 #   android.hardware.boot-service.mtk
