@@ -3,6 +3,9 @@ name: Build OrangeFox (X6876)
 on:
   workflow_dispatch:
     inputs:
+      release:
+        description: "Android release config used by lunch"
+        default: "ap2a"
       fox_branch:
         description: "OrangeFox branch passed to orangefox_sync.sh"
         default: "14.1"
@@ -17,20 +20,19 @@ env:
 
 jobs:
   build:
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 350
 
     steps:
       - name: Free disk space
-        uses: jlumbroso/free-disk-space@main
-        with:
-          tool-cache: true
-          android: true
-          dotnet: true
-          haskell: true
-          docker-images: true
-          large-packages: false
-          swap-storage: true
+       uses: endersonmenezes/free-disk-space@v2
+       with:
+          remove_android: true
+          remove_dotnet: true
+          remove_haskell: true
+          remove_tool_cache: true
+          remove_docker_images: true
+          remove_swap: true
 
       - name: Add swap
         run: |
@@ -43,7 +45,7 @@ jobs:
           nproc
 
       - name: Checkout device tree
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           path: device_repo
 
@@ -89,8 +91,10 @@ jobs:
           export ALLOW_MISSING_DEPENDENCIES=true
           export LC_ALL=C
           source build/envsetup.sh
-          lunch "twrp_${DEVICE}-${{ inputs.variant }}" > "$HOME/lunch.log" 2>&1
+          lunch "twrp_${DEVICE}-${{ inputs.release }}-${{ inputs.variant }}" > "$HOME/lunch.log" 2>&1
+          LUNCH_RC=$?
           cat "$HOME/lunch.log"
+          [ "$LUNCH_RC" -eq 0 ] || exit 1
           mka adbd vendorbootimage -j"$(nproc)" 2>&1 | tee "$HOME/build.log"
           ls -lh "out/target/product/${DEVICE}/" | tee -a "$HOME/build.log"
           test -f "out/target/product/${DEVICE}/vendor_boot.img"
@@ -104,7 +108,7 @@ jobs:
           cp "$OUT"/OrangeFox*.zip "$HOME/artifacts/" 2>/dev/null || true
           if [ -f "$OUT/vendor_boot.img" ]; then
             cp "$OUT/vendor_boot.img" "$HOME/artifacts/"
-            git clone --depth 1 https://android.googlesource.com/platform/system/tools/mkbootimg "$HOME/mkbootimg"
+            git clone --depth 1 https://android.googlesource.com/platform/tools/mkbootimg "$HOME/mkbootimg"
             python3 "$HOME/mkbootimg/unpack_bootimg.py" --boot_img "$OUT/vendor_boot.img" \
               --out "$HOME/artifacts/unpacked" --format=mkbootimg | tee "$HOME/artifacts/unpack-args.txt"
           fi
@@ -112,7 +116,7 @@ jobs:
 
       - name: Upload artifacts
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: orangefox-X6876-${{ github.run_number }}
           path: /home/runner/artifacts
