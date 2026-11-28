@@ -101,9 +101,16 @@ jobs:
           LUNCH_RC=$?
           cat "$HOME/lunch.log"
           [ "$LUNCH_RC" -eq 0 ] || exit 1
+          OUT_P="out/target/product/${DEVICE}"
+          # The recovery ramdisk step copies from these two folders, which a vendorbootimage-only build never creates.
+          mkdir -p "$OUT_P/root" "$OUT_P/vendor_ramdisk"
           mka adbd vendorbootimage -j"$(nproc)" 2>&1 | tee "$HOME/build.log"
-          ls -lh "out/target/product/${DEVICE}/" | tee -a "$HOME/build.log"
-          test -f "out/target/product/${DEVICE}/vendor_boot.img"
+          if [ ! -f "$OUT_P/vendor_boot.img" ]; then
+            mkdir -p "$OUT_P/root" "$OUT_P/vendor_ramdisk"
+            mka adbd vendorbootimage -j"$(nproc)" 2>&1 | tee -a "$HOME/build.log"
+          fi
+          ls -lh "$OUT_P/" | tee -a "$HOME/build.log"
+          test -f "$OUT_P/vendor_boot.img"
 
       - name: Collect output
         if: always()
