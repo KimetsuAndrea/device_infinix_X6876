@@ -21,6 +21,11 @@ BOARD_SUPER_PARTITION_GROUPS := main
 BOARD_MAIN_SIZE := 12782141440
 BOARD_MAIN_PARTITION_LIST := system system_ext vendor product odm vendor_dlkm odm_dlkm system_dlkm
 
+# Kernel stays in the stock boot partition. A placeholder satisfies OrangeFox's kernel step.
+BOARD_KERNEL_IMAGE_NAME := Image
+TARGET_PREBUILT_KERNEL := $(DEVICE_PATH)/prebuilt/kernel_empty
+BOARD_EXCLUDE_KERNEL_FROM_RECOVERY_IMAGE := true
+
 # Boot image: recovery lives in vendor_boot (no recovery partition). Values from stock vendor_boot_a unpack.
 BOARD_BOOT_HEADER_VERSION := 4
 BOARD_KERNEL_PAGESIZE := 4096
