@@ -15,14 +15,6 @@ on:
         type: choice
         default: eng
         options: [eng, userdebug]
-      stock_release_tag:
-        description: "Release tag containing the ORIGINAL stock vendor_boot (or latest)"
-        required: true
-        default: "latest"
-      stock_asset_name:
-        description: "Exact release asset filename containing vendor_boot.img (IMG or ZIP)"
-        required: true
-        default: "vendor_boot.img"
 
 env:
   DEVICE: X6876
@@ -63,6 +55,7 @@ jobs:
         uses: actions/checkout@v7
         with:
           path: device_repo
+          lfs: true
 
       - name: Install build dependencies
         run: |
@@ -138,61 +131,41 @@ jobs:
           test -f "$OUT_P/vendor_boot.img"
 
       - name: Rebuild vendor_boot from stock (preserve platform ramdisk)
-        env:
-          GH_TOKEN: ${{ github.token }}
-          STOCK_RELEASE_TAG: ${{ inputs.stock_release_tag }}
-          STOCK_ASSET_NAME: ${{ inputs.stock_asset_name }}
         run: |
           set -euo pipefail
-          if [ "$STOCK_RELEASE_TAG" = "latest" ]; then
-            RELEASE_API="repos/$GITHUB_REPOSITORY/releases/latest"
-          else
-            RELEASE_API="repos/$GITHUB_REPOSITORY/releases/tags/$STOCK_RELEASE_TAG"
-          fi
-          gh api "$RELEASE_API" > "$RUNNER_TEMP/stock-release.json"
-          ASSET_API_URL="$(jq -r --arg name "$STOCK_ASSET_NAME" '.assets[]? | select(.name == $name) | .url' "$RUNNER_TEMP/stock-release.json" | head -n1)"
-          if [ -z "$ASSET_API_URL" ] || [ "$ASSET_API_URL" = "null" ]; then
-            echo "::error::Asset '$STOCK_ASSET_NAME' was not found in release '$STOCK_RELEASE_TAG'."
-            jq -r '.assets[]?.name' "$RUNNER_TEMP/stock-release.json"
+          STOCK="$GITHUB_WORKSPACE/device_repo/stock/vendor_boot.img"
+          if [ ! -f "$STOCK" ]; then
+            echo "::error::stock/vendor_boot.img is missing from the repo. See stock/README.md."
             exit 1
           fi
-          curl -fL -H "Accept: application/octet-stream" -H "Authorization: Bearer $GH_TOKEN" "$ASSET_API_URL" -o "$RUNNER_TEMP/stock-release-asset"
-          if file "$RUNNER_TEMP/stock-release-asset" | grep -qi "zip archive"; then
-            STOCK_ZIP_PATH="$(unzip -Z1 "$RUNNER_TEMP/stock-release-asset" | awk -F/ '$NF == "vendor_boot.img" { print; count++ } END { if (count != 1) exit 1 }')"
-            unzip -p "$RUNNER_TEMP/stock-release-asset" "$STOCK_ZIP_PATH" > "$RUNNER_TEMP/stock_vendor_boot.img"
-          else
-            cp "$RUNNER_TEMP/stock-release-asset" "$RUNNER_TEMP/stock_vendor_boot.img"
+          if head -c 64 "$STOCK" | grep -q "git-lfs"; then
+            echo "::error::stock/vendor_boot.img is an LFS pointer, not the real image."
+            exit 1
           fi
-          test -s "$RUNNER_TEMP/stock_vendor_boot.img"
-          echo "Stock vendor_boot size: $(stat -c%s "$RUNNER_TEMP/stock_vendor_boot.img") bytes"
+          test -s "$STOCK"
+          echo "Stock vendor_boot size: $(stat -c%s "$STOCK") bytes"
           git clone --depth 1 https://android.googlesource.com/platform/system/tools/mkbootimg "$HOME/mkbootimg"
           OUT="$HOME/fox/out/target/product/$DEVICE"
-          python3 "$GITHUB_WORKSPACE/device_repo/tools/repack_vendor_boot.py" --stock "$RUNNER_TEMP/stock_vendor_boot.img" --built "$OUT/vendor_boot.img" --mkbootimg "$HOME/mkbootimg" --output "$OUT/vendor_boot.img"
-          echo "Final vendor_boot size: $(stat -c%s "$OUT/vendor_boot.img") bytes"
-
-      - name: Collect output
-        if: always()
-        run: |
-          OUT="$HOME/fox/out/target/product/${DEVICE}"
+          python3 "$GITHUB_WORKSPACE/device_repo/tools/repack_vendor_boot.py" \
+            --stock "$STOCK" --built "$OUT/vendor_boot.img" \
+            --mkbootimg "$HOME/mkbootimg" --output "$OUT/vendor_boot_a.img"
+          echo "Final vendor_boot_a size: $(stat -c%s "$OUT/vendor_boot_a.img") bytes"
           mkdir -p "$HOME/artifacts"
-          cp "$HOME/build.log" "$HOME/lunch.log" "$HOME/artifacts/" 2>/dev/null || true
-          cp "$OUT"/OrangeFox*.zip "$HOME/artifacts/" 2>/dev/null || true
-          find "$OUT" -name 'vendor_ramdisk_recovery.cpio' -exec cp {} "$HOME/artifacts/" \; 2>/dev/null || true
-          if [ -f "$OUT/vendor_boot.img" ]; then
-            cp "$OUT/vendor_boot.img" "$HOME/artifacts/"
-            if [ -f "$HOME/mkbootimg/unpack_bootimg.py" ]; then
-              python3 "$HOME/mkbootimg/unpack_bootimg.py" --boot_img "$OUT/vendor_boot.img" \
-                --out "$HOME/artifacts/unpacked" --format=mkbootimg | tee "$HOME/artifacts/unpack-args.txt"
-            else
-              echo "mkbootimg tools unavailable; skipping unpack diagnostics"
-            fi
-          fi
-          ls -lR "$HOME/artifacts" | head -60
+          cp "$OUT/vendor_boot_a.img" "$HOME/artifacts/vendor_boot_a.img"
 
-      - name: Upload artifacts
-        if: always()
+      - name: Upload vendor_boot_a.img
         uses: actions/upload-artifact@v7
         with:
-          name: orangefox-X6876-${{ github.run_number }}
-          path: /home/runner/artifacts
+          name: vendor_boot_a-X6876-${{ github.run_number }}
+          path: /home/runner/artifacts/vendor_boot_a.img
+          if-no-files-found: error
+
+      - name: Upload logs (failed builds only)
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: build-logs-X6876-${{ github.run_number }}
+          path: |
+            /home/runner/build.log
+            /home/runner/lunch.log
           if-no-files-found: warn
