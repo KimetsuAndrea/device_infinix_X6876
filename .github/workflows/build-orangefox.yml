@@ -119,6 +119,7 @@ jobs:
           mkdir -p "$HOME/artifacts"
           cp "$HOME/build.log" "$HOME/lunch.log" "$HOME/artifacts/" 2>/dev/null || true
           cp "$OUT"/OrangeFox*.zip "$HOME/artifacts/" 2>/dev/null || true
+          find "$OUT" -name 'vendor_ramdisk_recovery.cpio' -exec cp {} "$HOME/artifacts/" \; 2>/dev/null || true
           if [ -f "$OUT/vendor_boot.img" ]; then
             cp "$OUT/vendor_boot.img" "$HOME/artifacts/"
             git clone --depth 1 https://android.googlesource.com/platform/system/tools/mkbootimg "$HOME/mkbootimg"
