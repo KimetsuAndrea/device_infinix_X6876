@@ -180,8 +180,12 @@ jobs:
           find "$OUT" -name 'vendor_ramdisk_recovery.cpio' -exec cp {} "$HOME/artifacts/" \; 2>/dev/null || true
           if [ -f "$OUT/vendor_boot.img" ]; then
             cp "$OUT/vendor_boot.img" "$HOME/artifacts/"
-            python3 "$HOME/mkbootimg/unpack_bootimg.py" --boot_img "$OUT/vendor_boot.img" \
-              --out "$HOME/artifacts/unpacked" --format=mkbootimg | tee "$HOME/artifacts/unpack-args.txt"
+            if [ -f "$HOME/mkbootimg/unpack_bootimg.py" ]; then
+              python3 "$HOME/mkbootimg/unpack_bootimg.py" --boot_img "$OUT/vendor_boot.img" \
+                --out "$HOME/artifacts/unpacked" --format=mkbootimg | tee "$HOME/artifacts/unpack-args.txt"
+            else
+              echo "mkbootimg tools unavailable; skipping unpack diagnostics"
+            fi
           fi
           ls -lR "$HOME/artifacts" | head -60
 
