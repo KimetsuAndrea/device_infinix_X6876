@@ -102,6 +102,20 @@ jobs:
           cat "$HOME/lunch.log"
           [ "$LUNCH_RC" -eq 0 ] || exit 1
           OUT_P="out/target/product/${DEVICE}"
+          # The recovery ramdisk sync can replace an existing root/vendor directory
+          # with the vendor symlink from the normal root. Plain rsync refuses to
+          # remove a non-empty directory for that replacement; --force permits it.
+          mkdir -p "$HOME/bin"
+          cat > "$HOME/bin/rsync" <<'RSYNC_WRAPPER'
+          #!/usr/bin/env bash
+          dest="${@: -1}"
+          if [[ "$dest" == */out/target/product/*/recovery ]]; then
+            exec /usr/bin/rsync --force "$@"
+          fi
+          exec /usr/bin/rsync "$@"
+          RSYNC_WRAPPER
+          chmod +x "$HOME/bin/rsync"
+          export PATH="$HOME/bin:$PATH"
           # The recovery ramdisk step copies from these two folders, which a vendorbootimage-only build never creates.
           mkdir -p "$OUT_P/root" "$OUT_P/vendor_ramdisk"
           mka adbd vendorbootimage -j"$(nproc)" 2>&1 | tee "$HOME/build.log"
