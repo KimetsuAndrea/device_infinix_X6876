@@ -153,44 +153,13 @@ jobs:
           ASSET_API_URL="$(jq -r --arg name "$STOCK_ASSET_NAME" '.assets[]? | select(.name == $name) | .url' "$RUNNER_TEMP/stock-release.json" | head -n1)"
           if [ -z "$ASSET_API_URL" ] || [ "$ASSET_API_URL" = "null" ]; then
             echo "::error::Asset '$STOCK_ASSET_NAME' was not found in release '$STOCK_RELEASE_TAG'."
-            echo "Available assets:"
             jq -r '.assets[]?.name' "$RUNNER_TEMP/stock-release.json"
             exit 1
           fi
-          curl -fL -H "Accept: application/octet-stream" \
-            -H "Authorization: Bearer $GH_TOKEN" \
-            "$ASSET_API_URL" -o "$RUNNER_TEMP/stock-release-asset"
-          mkdir -p "$RUNNER_TEMP/stock-extract"
-          if file "$RUNNER_TEMP/stock-release-asset" | grep -qi 'zip archive'; then
-            unzip -Z1 "$RUNNER_TEMP/stock-release-asset" > "$RUNNER_TEMP/zip-list.txt"
-            mapfile -t MATCHES < <(grep -E '(^|/)vendor_boot\.img        if: always()
-        run: |
-          OUT="$HOME/fox/out/target/product/${DEVICE}"
-          mkdir -p "$HOME/artifacts"
-          cp "$HOME/build.log" "$HOME/lunch.log" "$HOME/artifacts/" 2>/dev/null || true
-          cp "$OUT"/OrangeFox*.zip "$HOME/artifacts/" 2>/dev/null || true
-          find "$OUT" -name 'vendor_ramdisk_recovery.cpio' -exec cp {} "$HOME/artifacts/" \; 2>/dev/null || true
-          if [ -f "$OUT/vendor_boot.img" ]; then
-            cp "$OUT/vendor_boot.img" "$HOME/artifacts/"
-            python3 "$HOME/mkbootimg/unpack_bootimg.py" --boot_img "$OUT/vendor_boot.img" \
-              --out "$HOME/artifacts/unpacked" --format=mkbootimg | tee "$HOME/artifacts/unpack-args.txt"
-          fi
-          ls -lR "$HOME/artifacts" | head -60
-
-      - name: Upload artifacts
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: orangefox-X6876-${{ github.run_number }}
-          path: /home/runner/artifacts
-          if-no-files-found: warn
- "$RUNNER_TEMP/zip-list.txt" || true)
-            if [ "${#MATCHES[@]}" -ne 1 ]; then
-              echo "::error::Expected exactly one vendor_boot.img inside the release ZIP."
-              cat "$RUNNER_TEMP/zip-list.txt"
-              exit 1
-            fi
-            unzip -p "$RUNNER_TEMP/stock-release-asset" "${MATCHES[0]}" > "$RUNNER_TEMP/stock_vendor_boot.img"
+          curl -fL -H "Accept: application/octet-stream" -H "Authorization: Bearer $GH_TOKEN" "$ASSET_API_URL" -o "$RUNNER_TEMP/stock-release-asset"
+          if file "$RUNNER_TEMP/stock-release-asset" | grep -qi "zip archive"; then
+            STOCK_ZIP_PATH="$(unzip -Z1 "$RUNNER_TEMP/stock-release-asset" | awk -F/ '$NF == "vendor_boot.img" { print; count++ } END { if (count != 1) exit 1 }')"
+            unzip -p "$RUNNER_TEMP/stock-release-asset" "$STOCK_ZIP_PATH" > "$RUNNER_TEMP/stock_vendor_boot.img"
           else
             cp "$RUNNER_TEMP/stock-release-asset" "$RUNNER_TEMP/stock_vendor_boot.img"
           fi
@@ -198,11 +167,7 @@ jobs:
           echo "Stock vendor_boot size: $(stat -c%s "$RUNNER_TEMP/stock_vendor_boot.img") bytes"
           git clone --depth 1 https://android.googlesource.com/platform/system/tools/mkbootimg "$HOME/mkbootimg"
           OUT="$HOME/fox/out/target/product/$DEVICE"
-          python3 "$GITHUB_WORKSPACE/device_repo/tools/repack_vendor_boot.py" \
-            --stock "$RUNNER_TEMP/stock_vendor_boot.img" \
-            --built "$OUT/vendor_boot.img" \
-            --mkbootimg "$HOME/mkbootimg" \
-            --output "$OUT/vendor_boot.img"
+          python3 "$GITHUB_WORKSPACE/device_repo/tools/repack_vendor_boot.py" --stock "$RUNNER_TEMP/stock_vendor_boot.img" --built "$OUT/vendor_boot.img" --mkbootimg "$HOME/mkbootimg" --output "$OUT/vendor_boot.img"
           echo "Final vendor_boot size: $(stat -c%s "$OUT/vendor_boot.img") bytes"
 
       - name: Collect output
@@ -215,7 +180,6 @@ jobs:
           find "$OUT" -name 'vendor_ramdisk_recovery.cpio' -exec cp {} "$HOME/artifacts/" \; 2>/dev/null || true
           if [ -f "$OUT/vendor_boot.img" ]; then
             cp "$OUT/vendor_boot.img" "$HOME/artifacts/"
-            git clone --depth 1 https://android.googlesource.com/platform/system/tools/mkbootimg "$HOME/mkbootimg"
             python3 "$HOME/mkbootimg/unpack_bootimg.py" --boot_img "$OUT/vendor_boot.img" \
               --out "$HOME/artifacts/unpacked" --format=mkbootimg | tee "$HOME/artifacts/unpack-args.txt"
           fi
