@@ -83,8 +83,42 @@ def decompress(source, destination):
         run(command, stdout=output)
 
 
+def drop_from_cpio(source, destination, prefixes):
+    """Copy a newc cpio, omitting entries equal to or under any of `prefixes`.
+
+    Entries are copied byte-for-byte, so uid/gid/mode/xattr-free metadata is preserved.
+    """
+    data = source.read_bytes()
+    prefixes = [p.strip("/") for p in prefixes]
+    out = bytearray()
+    pos = dropped = dropped_bytes = 0
+    while True:
+        if data[pos:pos + 6] != b"070701":
+            raise RuntimeError(f"Not a newc cpio at offset {pos}")
+        filesize = int(data[pos + 54:pos + 62], 16)
+        namesize = int(data[pos + 94:pos + 102], 16)
+        name = data[pos + 110:pos + 110 + namesize - 1].decode()
+        name_end = (pos + 110 + namesize + 3) & ~3
+        end = (name_end + filesize + 3) & ~3
+        if name == "TRAILER!!!":
+            out += data[pos:end]
+            break
+        norm = name.lstrip("./")
+        if any(norm == p or norm.startswith(p + "/") for p in prefixes):
+            dropped += 1
+            dropped_bytes += filesize
+        else:
+            out += data[pos:end]
+        pos = end
+    out += b"\0" * (-len(out) % 512)
+    destination.write_bytes(out)
+    print(f"Dropped {dropped} entries, {dropped_bytes} bytes uncompressed from recovery ramdisk")
+
+
 def main():
     parser = argparse.ArgumentParser()
+    parser.add_argument("--drop", action="append", default=[],
+                        help="path (relative to ramdisk root) to remove from the OrangeFox ramdisk; repeatable")
     parser.add_argument("--stock", required=True, type=Path)
     parser.add_argument("--built", required=True, type=Path)
     parser.add_argument("--mkbootimg", required=True, type=Path)
@@ -114,6 +148,10 @@ def main():
 
         cpio = temp / "orangefox-recovery.cpio"
         decompress(built_rec_path, cpio)
+        if args.drop:
+            trimmed = temp / "orangefox-recovery.trimmed.cpio"
+            drop_from_cpio(cpio, trimmed, args.drop)
+            cpio = trimmed
         lz4_recovery = temp / "orangefox-recovery.legacy.lz4"
         with lz4_recovery.open("wb") as output:
             run(["lz4", "-l", "-12", "-c", str(cpio)], stdout=output)
@@ -122,13 +160,14 @@ def main():
 
         stock_args[stock_rec_arg] = str(lz4_recovery)
         candidate = temp / "vendor_boot.candidate.img"
-        run([sys.executable, str(mkbootimg), *stock_args, "--output", str(candidate)])
+        run([sys.executable, str(mkbootimg), *stock_args, "--vendor_boot", str(candidate)])
         payload_size = candidate.stat().st_size
         print(f"Rebuilt image payload: {payload_size} bytes")
         if payload_size > stock_size:
             raise RuntimeError(
-                f"Rebuilt image ({payload_size}) exceeds stock image size ({stock_size}); "
-                "refusing to truncate boot data."
+                f"Rebuilt image ({payload_size}) exceeds stock image size ({stock_size}) "
+                f"by {payload_size - stock_size} bytes; use --drop PATH to trim the recovery "
+                "ramdisk. Refusing to truncate boot data."
             )
         with candidate.open("ab") as output:
             output.truncate(stock_size)
